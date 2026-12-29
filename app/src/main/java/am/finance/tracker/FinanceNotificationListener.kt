@@ -18,11 +18,13 @@ class FinanceNotificationListener : NotificationListenerService() {
         val body = extras.getCharSequence("android.text")?.toString().orEmpty()
         val bigText = extras.getCharSequence("android.bigText")?.toString().orEmpty()
         val combined = listOf(title, body, bigText).filter { it.isNotBlank() }.distinct().joinToString("\n")
-        val transaction = AmioParser.parse(combined) ?: run {
+        // Never process one-time codes.
+        if (Regex("(?i)\\bOTP\\b|one[- ]time|verification code|միանգամյա|հաստատման կոդ").containsMatchIn(combined)) return
+        val transaction = AmioParser.parse(combined, sbn.postTime) ?: run {
             Log.d("FinanceListener", "AMIO notification received but no transaction fields recognized")
             return
         }
         TransactionStore.add(this, transaction)
-        Log.d("FinanceListener", "AMIO transaction saved: id=${transaction.id}, amount=${transaction.amount}, direction=${transaction.direction}")
+        Log.d("FinanceListener", "AMIO transaction saved")
     }
 }
