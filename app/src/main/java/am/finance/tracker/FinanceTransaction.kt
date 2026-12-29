@@ -58,17 +58,26 @@ object TransactionStore {
 object AmioParser {
     private fun first(patterns: List<Regex>, text: String): String = patterns.firstNotNullOfOrNull { it.find(text)?.groupValues?.getOrNull(1)?.trim() }.orEmpty()
 
-    fun parse(text: String): FinanceTransaction? {
+    // 12,500 / 12 500 / 12,500.00 / 12500,50
+    private fun number(raw: String): Double? {
+        val s = raw.filterNot { it.isWhitespace() }.trimEnd('.', ',')
+        if (s.matches(Regex("\\d{1,3}([.,]\\d{3})+"))) return s.replace(",", "").replace(".", "").toDoubleOrNull()
+        val i = maxOf(s.lastIndexOf('.'), s.lastIndexOf(','))
+        if (i < 0) return s.toDoubleOrNull()
+        return (s.substring(0, i).replace(",", "").replace(".", "") + "." + s.substring(i + 1)).toDoubleOrNull()
+    }
+
+    fun parse(text: String, postTime: Long): FinanceTransaction? {
         if (text.isBlank()) return null
         val transactionId = first(listOf(
-            Regex("(?i)(?:TRN\\s*NU|transaction\\s*(?:id|no\\.?))\\s*[:#-]?\\s*([A-Z0-9-]{5,})"),
-            Regex("(?i)\\b(\\d{8,})\\b")
+            Regex("(?i)(?:TRN\\s*NU|transaction\\s*(?:id|no\\.?))\\s*[:#-]?\\s*([A-Z0-9-]{5,})")
         ), text)
+        val balanceLine = Regex("(?i)(?:Mnacord|balance|մնացորդ)[^\\n]*")
         val amountText = first(listOf(
             Regex("(?i)(?:Gnum|amount|գումար)\\s*[:=-]?\\s*([0-9][0-9,. ]*)\\s*(?:AMD|֏)?"),
             Regex("(?i)([0-9][0-9,. ]*)\\s*(?:AMD|֏)")
-        ), text)
-        val amount = amountText.replace(" ", "").replace(",", ".").toDoubleOrNull()
+        ), text.replace(balanceLine, ""))
+        val amount = number(amountText)
         val date = first(listOf(Regex("\\b(\\d{2}\\.\\d{2}\\.\\d{4}(?:\\s+\\d{2}:\\d{2})?)\\b")), text)
         val card = first(listOf(Regex("\\b(\\d{4}\\*{2,}\\d{4})\\b")), text)
         val balance = first(listOf(Regex("(?i)(?:Mnacord|balance|մնացորդ)\\s*[:=-]?\\s*([0-9][0-9,. ]*)")), text)
@@ -80,8 +89,8 @@ object AmioParser {
         val incoming = listOf("credit", "received", "incoming", "մուտք", "ստացվել է", "փոխանցում ստացվել").any { lower.contains(it) }
         val outgoing = listOf("debit", "purchase", "payment", "գնում", "ելքագրում", "վճարում").any { lower.contains(it) } || Regex("(?i)\\bGnum\\b").containsMatchIn(text)
         val direction = when { incoming -> "Մուտք"; outgoing -> "Ելք"; else -> "Չճանաչված" }
-        val id = transactionId.ifBlank { "${date}_${amountText}_${card}".hashCode().toString() }
-        if (amount == null && transactionId.isBlank()) return null
-        return FinanceTransaction(id, amount, "AMD", date.ifBlank { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date()) }, direction, merchant, card, balance, "")
+        if (amount == null) return null
+        val id = transactionId.ifBlank { "${postTime}_${amountText}_${card}" }
+        return FinanceTransaction(id, amount, "AMD", date.ifBlank { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(postTime)) }, direction, merchant, card, balance, "")
     }
 }
